@@ -14,6 +14,8 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use rodio::buffer::SamplesBuffer;
+use rodio::cpal::BufferSize;
+use rodio::stream::{DeviceSinkBuilder, DeviceSinkError};
 use rodio::{ChannelCount, Decoder, MixerDeviceSink, Player, SampleRate, Source};
 
 use crate::catalog;
@@ -118,6 +120,22 @@ impl Default for AudioEngine {
     }
 }
 
+/// Opens the default output device.
+///
+/// rodio asks for about 50 ms of buffer, which some devices refuse: AirPods
+/// on macOS allow 960 frames at most and it wants 2048. In that case, try
+/// again with whatever buffer size the device already uses.
+fn open_output() -> Result<MixerDeviceSink, DeviceSinkError> {
+    DeviceSinkBuilder::from_default_device()
+        .and_then(DeviceSinkBuilder::open_stream)
+        .or_else(|_| {
+            DeviceSinkBuilder::from_default_device()?
+                .with_buffer_size(BufferSize::Default)
+                .open_stream()
+        })
+        .or_else(|_| DeviceSinkBuilder::open_default_sink())
+}
+
 impl AudioEngine {
     /// An engine that never makes a sound (used in tests).
     pub fn silent() -> Self {
@@ -125,7 +143,7 @@ impl AudioEngine {
     }
 
     pub fn new() -> Self {
-        let device = match rodio::DeviceSinkBuilder::open_default_sink() {
+        let device = match open_output() {
             Ok(mut sink) => {
                 sink.log_on_drop(false);
                 Some(sink)
@@ -287,6 +305,12 @@ impl AudioEngine {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    #[ignore = "needs a real audio output device"]
+    fn opens_the_default_output_device() {
+        assert!(AudioEngine::new().has_device());
+    }
 
     /// A mono 16-bit PCM WAV file of `secs` seconds of a quiet ramp.
     fn wav(dir: &Path, name: &str, rate: u32, secs: u32) -> PathBuf {
